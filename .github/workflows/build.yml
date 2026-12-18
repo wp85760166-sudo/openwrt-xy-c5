@@ -70,8 +70,11 @@ jobs:
             PACKAGES="luci luci-i18n-base-zh-cn $LOCAL_APKS -dnsmasq dnsmasq-full ca-bundle" \
             FILES="files"
 
-      - name: 上传生成好的固件压缩包
-        uses: actions/upload-artifact@v4
+      - name: 自动发布到 GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: openwrt-25.12.6-xiaoyu-xy-c5-ssrplus
-          path: imagebuilder/bin/targets/ramips/mt7621/*sysupgrade.bin
+          tag_name: v25.12.6-${{ github.run_number }}
+          name: OpenWrt 25.12.6 小娱 C5 (SSR Plus+) #${{ github.run_number }}
+          files: imagebuilder/bin/targets/ramips/mt7621/*sysupgrade.bin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
