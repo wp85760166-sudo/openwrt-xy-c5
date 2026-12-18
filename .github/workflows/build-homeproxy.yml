@@ -44,17 +44,30 @@ jobs:
 
       - name: Fetch HomeProxy APK & Compress sing-box
         run: |
-          mkdir -p imagebuilder/local_pkgs imagebuilder/files/usr/bin imagebuilder/files/etc/homeproxy
+          mkdir -p imagebuilder/packages imagebuilder/files/usr/bin imagebuilder/files/etc/homeproxy
           
-          # 1. 从 ImmortalWrt 源动态匹配并下载 luci-app-homeproxy 与汉化包 (.apk)
+          # 1. 自动探测 ImmortalWrt 25.12 正式版或快照源并下载 luci-app-homeproxy 与汉化包 (.apk)
           IMM_HOST="downloads.immortalwrt.org"
-          IMM_BASE="https://${IMM_HOST}/snapshots/packages/mipsel_24kc/luci"
-          curl -sL "${IMM_BASE}/" | grep -oE 'luci-(app|i18n)-homeproxy(-zh-cn)?_[^"]+\.apk' | sort -u | while read -r pkg; do
+          IMM_REL=$(curl -sL "https://${IMM_HOST}/releases/" | grep -oE '25\.12\.[0-9]+' | sort -V | tail -n 1)
+          if [ -n "$IMM_REL" ]; then
+            IMM_BASE="https://${IMM_HOST}/releases/${IMM_REL}/packages/mipsel_24kc/luci"
+          else
+            IMM_BASE="https://${IMM_HOST}/snapshots/packages/mipsel_24kc/luci"
+          fi
+          echo "Fetching HomeProxy APKs from: ${IMM_BASE}/"
+          
+          curl -sL "${IMM_BASE}/" | grep -oE 'luci-(app|i18n)-homeproxy(-zh-cn)?-[^"<>]+\.apk' | sort -u | while read -r pkg; do
             echo "Downloading $pkg..."
-            wget -q "${IMM_BASE}/${pkg}" -P imagebuilder/local_pkgs/
+            wget -q "${IMM_BASE}/${pkg}" -P imagebuilder/packages/
           done
 
-          # 2. 下载指定版本的 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩
+          ls -lh imagebuilder/packages/
+          if ! ls imagebuilder/packages/luci-app-homeproxy*.apk >/dev/null 2>&1; then
+            echo "ERROR: Failed to download luci-app-homeproxy APK!"
+            exit 1
+          fi
+
+          # 2. 下载指定版本的 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩放进 files/
           SB_VER="${{ github.event.inputs.singbox_version }}"
           SB_VER="${SB_VER:-1.14.9}"
           echo "SINGBOX_VER=$SB_VER" >> $GITHUB_ENV
@@ -66,22 +79,25 @@ jobs:
           upx --lzma --best sing-box-*/sing-box -o imagebuilder/files/usr/bin/sing-box
           chmod +x imagebuilder/files/usr/bin/sing-box
 
-          # 3. 为本地 apk 包生成 index 索引
-          cd imagebuilder/local_pkgs
-          ../staging_dir/host/bin/apk mkndx --allow-untrusted -o packages.adb *.apk || true
+          # 3. 制作零体积 sing-box 虚拟占位 .apk 包，满足 luci-app-homeproxy 的依赖声明
+          mkdir -p dummy_sb
+          imagebuilder/staging_dir/host/bin/apk mkpkg \
+            --info "name:sing-box" \
+            --info "version:${SB_VER}-r1" \
+            --info "description:Dummy sing-box package (pre-installed via UPX)" \
+            --info "arch:mipsel_24kc" \
+            --info "license:GPL-3.0-or-later" \
+            --files dummy_sb \
+            --output "imagebuilder/packages/sing-box-${SB_VER}-r1.apk"
 
       - name: Build Firmware Image
         run: |
           cd imagebuilder
-          if [ -f "local_pkgs/packages.adb" ]; then
-            echo "$(pwd)/local_pkgs/packages.adb" >> repositories
-          fi
-
           make image PROFILE="xiaoyu_xy-c5" \
             PACKAGES="luci luci-i18n-base-zh-cn \
             -dnsmasq dnsmasq-full \
             kmod-nft-tproxy kmod-tun kmod-inet-diag ca-bundle curl \
-            luci-app-homeproxy luci-i18n-homeproxy-zh-cn" \
+            sing-box luci-app-homeproxy luci-i18n-homeproxy-zh-cn" \
             FILES="files" \
             EXTRA_IMAGE_NAME="homeproxy"
 
