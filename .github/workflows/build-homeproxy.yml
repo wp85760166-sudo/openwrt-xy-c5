@@ -34,26 +34,28 @@ jobs:
           VER="${{ github.event.inputs.openwrt_version }}"
           VER="${VER:-25.12.6}"
           echo "OPENWRT_VER=$VER" >> $GITHUB_ENV
-          URL="https://openwrt.org{VER}/targets/ramips/mt7621/openwrt-imagebuilder-${VER}-ramips-mt7621.Linux-x86_64.tar.zst"
-          wget -q "$URL" -O imagebuilder.tar.zst
-          tar --zstd -xf imagebuilder.tar.zst
+          BASE_URL="https://openwrt.org{VER}/targets/ramips/mt7621"
+          FILE_NAME=$(curl -sL "${BASE_URL}/" | grep -oE "openwrt-imagebuilder-${VER}-ramips-mt7621\.Linux-x86_64\.tar\.(zst|xz)" | head -n 1)
+          echo "Downloading ${FILE_NAME}..."
+          wget -q "${BASE_URL}/${FILE_NAME}" -O imagebuilder.tar
+          tar -xf imagebuilder.tar
           mv openwrt-imagebuilder-* imagebuilder
 
       - name: Fetch HomeProxy APK & Compress sing-box
         run: |
           mkdir -p imagebuilder/local_pkgs imagebuilder/files/usr/bin imagebuilder/files/etc/homeproxy
           
-          # 1. 从 ImmortalWrt 25.12 源获取 luci-app-homeproxy 与汉化包 (.apk)
-          IMM_BASE="https://immortalwrt.org"
-          curl -sL "$IMM_BASE/" | grep -oE 'luci-(app|i18n)-homeproxy(-zh-cn)?_[^"]+\.apk' | sort -u | while read -r pkg; do
+          # 1. 从 ImmortalWrt 源动态匹配并下载 luci-app-homeproxy 与汉化包 (.apk)
+          IMM_BASE="https://downloads.immortalwrt.org/snapshots/packages/mipsel_24kc/luci"
+          curl -sL "${IMM_BASE}/" | grep -oE 'luci-(app|i18n)-homeproxy(-zh-cn)?_[^"]+\.apk' | sort -u | while read -r pkg; do
             echo "Downloading $pkg..."
-            wget -q "$IMM_BASE/$pkg" -P imagebuilder/local_pkgs/
+            wget -q "${IMM_BASE}/${pkg}" -P imagebuilder/local_pkgs/
           done
 
           # 2. 获取官方最新版 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩
           SB_VER="${{ github.event.inputs.singbox_version }}"
           if [ -z "$SB_VER" ]; then
-            SB_VER=$(curl -s https://github.com | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+            SB_VER=$(curl -sL "https://github.com" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
           fi
           echo "SINGBOX_VER=$SB_VER" >> $GITHUB_ENV
           wget -q "https://github.com{SB_VER}/sing-box-${SB_VER}-linux-mipsle-softfloat.tar.gz" -O sing-box.tar.gz
@@ -61,19 +63,17 @@ jobs:
           upx --lzma --best sing-box-*/sing-box -o imagebuilder/files/usr/bin/sing-box
           chmod +x imagebuilder/files/usr/bin/sing-box
 
-          # 3. 为本地 apk 包生成 index 索引，解决无签名与依赖校验
+          # 3. 为本地 apk 包生成 index 索引
           cd imagebuilder/local_pkgs
           ../staging_dir/host/bin/apk mkndx --allow-untrusted -o packages.adb *.apk || true
 
       - name: Build Firmware Image
         run: |
           cd imagebuilder
-          # 将本地包索引加入 repositories
           if [ -f "local_pkgs/packages.adb" ]; then
             echo "$(pwd)/local_pkgs/packages.adb" >> repositories
           fi
 
-          # 替换 dnsmasq 为 dnsmasq-full，加入透明代理内核模块与 HomeProxy
           make image PROFILE="xiaoyu_xy-c5" \
             PACKAGES="luci luci-i18n-base-zh-cn \
             -dnsmasq dnsmasq-full \
