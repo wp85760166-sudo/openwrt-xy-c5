@@ -44,10 +44,9 @@ jobs:
             fi
           done
 
-          # 3. 为本地 packages/ 目录生成 OpenWrt 25.12 标准的 packages.adb 索引
-          ./staging_dir/host/bin/apk mkndx --allow-untrusted -o packages/packages.adb packages/*.apk
+          ls -lh packages/
 
-          # 4. 下载官方 Xray mips32le 核心并用 UPX 压缩至约 6.5MB，适配 32MB 闪存
+          # 3. 下载官方 Xray mips32le 核心并用 UPX 压缩至约 6.5MB，适配 32MB 闪存
           API_XRAY=$(echo "aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9yZXBvcy9YVExTL1hyYXktY29yZS9yZWxlYXNlcy9sYXRlc3Q=" | base64 -d)
           XRAY_URL=$(curl -sL "$API_XRAY" | jq -r '.assets[] | select(.name == "Xray-linux-mips32le.zip") | .browser_download_url')
           echo "正在下载 Xray: $XRAY_URL"
@@ -57,14 +56,18 @@ jobs:
           upx --best --lzma files/usr/bin/xray || true
           rm -f xray.zip
 
-          # 5. 跳过未签名验证及缺失的 mipsel_24kc dns2tcp 依赖校验
+          # 4. 修改 ImageBuilder 的 Makefile：给所有 apk 命令加上 --allow-untrusted，并让 add 跳过缺失的 dns2tcp 依赖
+          sed -i 's/\$(APK) mkndx/\$(APK) mkndx --allow-untrusted/g' Makefile
+          sed -i 's/\$(APK) add/\$(APK) add --allow-untrusted --force-broken-world/g' Makefile
           sed -i 's/apk add/apk add --allow-untrusted --force-broken-world/g' Makefile
 
       - name: 生成小娱 C5 固件
         run: |
           cd imagebuilder
+          # 直接将本地 packages/*.apk 路径加入 PACKAGES 参数，绕过未签名索引限制
+          LOCAL_APKS=$(ls packages/*.apk | tr '\n' ' ')
           make image PROFILE="xiaoyu_xy-c5" \
-            PACKAGES="luci luci-i18n-base-zh-cn luci-app-ssr-plus luci-i18n-ssr-plus-zh-cn lua-neturl -dnsmasq dnsmasq-full ca-bundle" \
+            PACKAGES="luci luci-i18n-base-zh-cn $LOCAL_APKS -dnsmasq dnsmasq-full ca-bundle" \
             FILES="files"
 
       - name: 上传生成好的固件压缩包
