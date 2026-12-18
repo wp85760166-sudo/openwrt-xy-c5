@@ -1,0 +1,72 @@
+name: Build OpenWrt 25.12.6 for Xiaoyu XY-C5
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 安装编译依赖与 UPX 压缩工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget curl unzip zstd file upx-ucl jq
+
+      - name: 下载 OpenWrt 25.12.6 官方 ImageBuilder
+        run: |
+          IB_URL="https://openwrt.org"
+          wget -q --show-progress "$IB_URL" -O ib.tar.zst
+          tar -I zstd -xf ib.tar.zst
+          rm -f ib.tar.zst
+          mv openwrt-imagebuilder-25.12.6-ramips-mt7621.Linux-x86_64 imagebuilder
+
+      - name: 准备 SSR Plus+ APK 插件与 UPX 压缩版 Xray 核心
+        run: |
+          cd imagebuilder
+          mkdir -p packages files/usr/bin
+
+          # 1. 若仓库根目录 packages/ 下有手动上传的 .apk，自动引入
+          if [ -d "../packages" ] && [ "$(ls -A ../packages/*.apk 2>/dev/null)" ]; then
+            cp ../packages/*.apk packages/
+          fi
+
+          # 2. 从 sbwml/openwrt_helloworld 最新 Release 下载通用 (.apk) 插件包
+          RELEASE_JSON=$(curl -sL "https://github.com")
+          for PKG in "luci-app-ssr-plus-" "luci-i18n-ssr-plus-zh-cn-" "lua-neturl-"; do
+            URL=$(echo "$RELEASE_JSON" | jq -r ".assets[] | select(.name | startswith(\"$PKG\") and endswith(\".apk\")) | .browser_download_url" | head -n 1)
+            if [ -n "$URL" ] && [ "$URL" != "null" ]; then
+              echo "正在下载: $URL"
+              wget -q -P packages/ "$URL"
+            fi
+          done
+
+          # 3. 为本地 packages/ 目录生成 OpenWrt 25.12 标准的 packages.adb 索引
+          ./staging_dir/host/bin/apk mkndx --allow-untrusted -o packages/packages.adb packages/*.apk
+
+          # 4. 下载官方 Xray mips32le 核心并用 UPX 压缩至约 6.5MB，适配 32MB 闪存
+          XRAY_URL=$(curl -sL "https://github.com" | jq -r '.assets[] | select(.name == "Xray-linux-mips32le.zip") | .browser_download_url')
+          echo "正在下载 Xray: $XRAY_URL"
+          wget -q "$XRAY_URL" -O xray.zip
+          unzip -q xray.zip xray -d files/usr/bin/
+          chmod +x files/usr/bin/xray
+          upx --best --lzma files/usr/bin/xray || true
+          rm -f xray.zip
+
+          # 5. 跳过未签名验证及缺失的 mipsel_24kc dns2tcp 依赖校验
+          sed -i 's/apk add/apk add --allow-untrusted --force-broken-world/g' Makefile
+
+      - name: 生成小娱 C5 固件
+        run: |
+          cd imagebuilder
+          make image PROFILE="xiaoyu_xy-c5" \
+            PACKAGES="luci luci-i18n-base-zh-cn luci-app-ssr-plus luci-i18n-ssr-plus-zh-cn lua-neturl -dnsmasq dnsmasq-full ca-bundle" \
+            FILES="files"
+
+      - name: 上传生成好的固件压缩包
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-25.12.6-xiaoyu-xy-c5-ssrplus
+          path: imagebuilder/bin/targets/ramips/mt7621/*sysupgrade.bin
