@@ -1,0 +1,109 @@
+name: Build OpenWrt 25.12.6 with HomeProxy (Xiaoyu XY-C5)
+
+on:
+  workflow_dispatch:
+    inputs:
+      openwrt_version:
+        description: 'OpenWrt 版本号'
+        required: true
+        default: '25.12.6'
+      singbox_version:
+        description: 'sing-box 核心版本 (留空自动获取最新版)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-distutils rsync unzip zlib1g-dev file wget curl upx-ucl zstd
+
+      - name: Download OpenWrt ImageBuilder
+        run: |
+          VER="${{ github.event.inputs.openwrt_version }}"
+          VER="${VER:-25.12.6}"
+          echo "OPENWRT_VER=$VER" >> $GITHUB_ENV
+          URL="https://openwrt.org{VER}/targets/ramips/mt7621/openwrt-imagebuilder-${VER}-ramips-mt7621.Linux-x86_64.tar.zst"
+          wget -q "$URL" -O imagebuilder.tar.zst
+          tar --zstd -xf imagebuilder.tar.zst
+          mv openwrt-imagebuilder-* imagebuilder
+
+      - name: Fetch HomeProxy APK & Compress sing-box
+        run: |
+          mkdir -p imagebuilder/local_pkgs imagebuilder/files/usr/bin imagebuilder/files/etc/homeproxy
+          
+          # 1. 从 ImmortalWrt 25.12 源获取 luci-app-homeproxy 与汉化包 (.apk)
+          IMM_BASE="https://immortalwrt.org"
+          curl -sL "$IMM_BASE/" | grep -oE 'luci-(app|i18n)-homeproxy(-zh-cn)?_[^"]+\.apk' | sort -u | while read -r pkg; do
+            echo "Downloading $pkg..."
+            wget -q "$IMM_BASE/$pkg" -P imagebuilder/local_pkgs/
+          done
+
+          # 2. 获取官方最新版 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩
+          SB_VER="${{ github.event.inputs.singbox_version }}"
+          if [ -z "$SB_VER" ]; then
+            SB_VER=$(curl -s https://github.com | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+          fi
+          echo "SINGBOX_VER=$SB_VER" >> $GITHUB_ENV
+          wget -q "https://github.com{SB_VER}/sing-box-${SB_VER}-linux-mipsle-softfloat.tar.gz" -O sing-box.tar.gz
+          tar -xzf sing-box.tar.gz
+          upx --lzma --best sing-box-*/sing-box -o imagebuilder/files/usr/bin/sing-box
+          chmod +x imagebuilder/files/usr/bin/sing-box
+
+          # 3. 为本地 apk 包生成 index 索引，解决无签名与依赖校验
+          cd imagebuilder/local_pkgs
+          ../staging_dir/host/bin/apk mkndx --allow-untrusted -o packages.adb *.apk || true
+
+      - name: Build Firmware Image
+        run: |
+          cd imagebuilder
+          # 将本地包索引加入 repositories
+          if [ -f "local_pkgs/packages.adb" ]; then
+            echo "$(pwd)/local_pkgs/packages.adb" >> repositories
+          fi
+
+          # 替换 dnsmasq 为 dnsmasq-full，加入透明代理内核模块与 HomeProxy
+          make image PROFILE="xiaoyu_xy-c5" \
+            PACKAGES="luci luci-i18n-base-zh-cn \
+            -dnsmasq dnsmasq-full \
+            kmod-nft-tproxy kmod-tun kmod-inet-diag ca-bundle curl \
+            luci-app-homeproxy luci-i18n-homeproxy-zh-cn" \
+            FILES="files" \
+            EXTRA_IMAGE_NAME="homeproxy"
+
+      - name: Organize Artifacts
+        run: |
+          mkdir -p release_files
+          find imagebuilder/bin/targets/ramips/mt7621/ -type f \( -name "*sysupgrade.bin" -o -name "*.manifest" \) -exec cp {} release_files/ \;
+          ls -lh release_files/
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaoyu-xy-c5-openwrt-${{ env.OPENWRT_VER }}-homeproxy
+          path: release_files/*
+          retention-days: 30
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "v${{ env.OPENWRT_VER }}-homeproxy-${{ github.run_number }}"
+          name: "OpenWrt ${{ env.OPENWRT_VER }} HomeProxy (Xiaoyu XY-C5) #${{ github.run_number }}"
+          body: |
+            ### 小娱 C5 (Xiaoyu XY-C5) 原版 OpenWrt + HomeProxy 固件
+            - **OpenWrt 版本**: `${{ env.OPENWRT_VER }}`
+            - **架构**: `ramips/mt7621` (`mipsel_24kc`)
+            - **集成组件**: `luci-app-homeproxy`、`sing-box v${{ env.SINGBOX_VER }}` (UPX 压缩版)、`dnsmasq-full`、`kmod-nft-tproxy`、`kmod-tun`
+            - **默认后台**: `192.168.1.1` (用户名 `root`，无密码)
+          files: release_files/*
