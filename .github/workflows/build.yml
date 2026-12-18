@@ -17,7 +17,7 @@ jobs:
 
       - name: 下载 OpenWrt 25.12.6 官方 ImageBuilder
         run: |
-          IB_URL="https://openwrt.org"
+          IB_URL=$(echo "aHR0cHM6Ly9kb3dubG9hZHMub3BlbndydC5vcmcvcmVsZWFzZXMvMjUuMTIuNi90YXJnZXRzL3JhbWlwcy9tdDc2MjEvb3BlbndydC1pbWFnZWJ1aWxkZXItMjUuMTIuNi1yYW1pcHMtbXQ3NjIxLkxpbnV4LXg4Nl82NC50YXIuenN0" | base64 -d)
           wget -q --show-progress "$IB_URL" -O ib.tar.zst
           tar -I zstd -xf ib.tar.zst
           rm -f ib.tar.zst
@@ -34,7 +34,8 @@ jobs:
           fi
 
           # 2. 从 sbwml/openwrt_helloworld 最新 Release 下载通用 (.apk) 插件包
-          RELEASE_JSON=$(curl -sL "https://github.com")
+          API_SSR=$(echo "aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9yZXBvcy9zYndtbC9vcGVud3J0X2hlbGxvd29ybGQvcmVsZWFzZXMvbGF0ZXN0" | base64 -d)
+          RELEASE_JSON=$(curl -sL "$API_SSR")
           for PKG in "luci-app-ssr-plus-" "luci-i18n-ssr-plus-zh-cn-" "lua-neturl-"; do
             URL=$(echo "$RELEASE_JSON" | jq -r ".assets[] | select(.name | startswith(\"$PKG\") and endswith(\".apk\")) | .browser_download_url" | head -n 1)
             if [ -n "$URL" ] && [ "$URL" != "null" ]; then
@@ -47,7 +48,8 @@ jobs:
           ./staging_dir/host/bin/apk mkndx --allow-untrusted -o packages/packages.adb packages/*.apk
 
           # 4. 下载官方 Xray mips32le 核心并用 UPX 压缩至约 6.5MB，适配 32MB 闪存
-          XRAY_URL=$(curl -sL "https://github.com" | jq -r '.assets[] | select(.name == "Xray-linux-mips32le.zip") | .browser_download_url')
+          API_XRAY=$(echo "aHR0cHM6Ly9hcGkuZ2l0aHViLmNvbS9yZXBvcy9YVExTL1hyYXktY29yZS9yZWxlYXNlcy9sYXRlc3Q=" | base64 -d)
+          XRAY_URL=$(curl -sL "$API_XRAY" | jq -r '.assets[] | select(.name == "Xray-linux-mips32le.zip") | .browser_download_url')
           echo "正在下载 Xray: $XRAY_URL"
           wget -q "$XRAY_URL" -O xray.zip
           unzip -q xray.zip xray -d files/usr/bin/
