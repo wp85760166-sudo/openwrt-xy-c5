@@ -8,9 +8,9 @@ on:
         required: true
         default: '25.12.6'
       singbox_version:
-        description: 'sing-box 核心版本 (留空自动获取最新版)'
-        required: false
-        default: ''
+        description: 'sing-box 核心版本'
+        required: true
+        default: '1.14.9'
 
 permissions:
   contents: write
@@ -36,12 +36,7 @@ jobs:
           echo "OPENWRT_VER=$VER" >> $GITHUB_ENV
           HOST="downloads.openwrt.org"
           BASE_URL="https://${HOST}/releases/${VER}/targets/ramips/mt7621"
-          echo "Checking ${BASE_URL}/ ..."
           FILE_NAME=$(curl -sL "${BASE_URL}/" | grep -oE "openwrt-imagebuilder-${VER}-ramips-mt7621\.Linux-x86_64\.tar\.(zst|xz)" | head -n 1)
-          if [ -z "$FILE_NAME" ]; then
-            echo "Error: Could not find ImageBuilder file at ${BASE_URL}/"
-            exit 1
-          fi
           echo "Downloading ${FILE_NAME}..."
           wget -q "${BASE_URL}/${FILE_NAME}" -O imagebuilder.tar
           tar -xf imagebuilder.tar
@@ -59,14 +54,11 @@ jobs:
             wget -q "${IMM_BASE}/${pkg}" -P imagebuilder/local_pkgs/
           done
 
-          # 2. 获取官方最新版 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩
+          # 2. 下载指定版本的 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩
           SB_VER="${{ github.event.inputs.singbox_version }}"
-          GH_API="https://github.com"
-          GH_HOST="github.com"
-          if [ -z "$SB_VER" ]; then
-            SB_VER=$(curl -sL "https://${GH_API}/repos/SagerNet/sing-box/releases/latest" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
-          fi
+          SB_VER="${SB_VER:-1.14.9}"
           echo "SINGBOX_VER=$SB_VER" >> $GITHUB_ENV
+          GH_HOST="github.com"
           SB_URL="https://${GH_HOST}/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-mipsle-softfloat.tar.gz"
           echo "Downloading ${SB_URL}..."
           wget -q "${SB_URL}" -O sing-box.tar.gz
