@@ -34,8 +34,14 @@ jobs:
           VER="${{ github.event.inputs.openwrt_version }}"
           VER="${VER:-25.12.6}"
           echo "OPENWRT_VER=$VER" >> $GITHUB_ENV
-          BASE_URL="https://openwrt.org{VER}/targets/ramips/mt7621"
+          HOST="downloads.openwrt.org"
+          BASE_URL="https://${HOST}/releases/${VER}/targets/ramips/mt7621"
+          echo "Checking ${BASE_URL}/ ..."
           FILE_NAME=$(curl -sL "${BASE_URL}/" | grep -oE "openwrt-imagebuilder-${VER}-ramips-mt7621\.Linux-x86_64\.tar\.(zst|xz)" | head -n 1)
+          if [ -z "$FILE_NAME" ]; then
+            echo "Error: Could not find ImageBuilder file at ${BASE_URL}/"
+            exit 1
+          fi
           echo "Downloading ${FILE_NAME}..."
           wget -q "${BASE_URL}/${FILE_NAME}" -O imagebuilder.tar
           tar -xf imagebuilder.tar
@@ -46,7 +52,8 @@ jobs:
           mkdir -p imagebuilder/local_pkgs imagebuilder/files/usr/bin imagebuilder/files/etc/homeproxy
           
           # 1. 从 ImmortalWrt 源动态匹配并下载 luci-app-homeproxy 与汉化包 (.apk)
-          IMM_BASE="https://downloads.immortalwrt.org/snapshots/packages/mipsel_24kc/luci"
+          IMM_HOST="downloads.immortalwrt.org"
+          IMM_BASE="https://${IMM_HOST}/snapshots/packages/mipsel_24kc/luci"
           curl -sL "${IMM_BASE}/" | grep -oE 'luci-(app|i18n)-homeproxy(-zh-cn)?_[^"]+\.apk' | sort -u | while read -r pkg; do
             echo "Downloading $pkg..."
             wget -q "${IMM_BASE}/${pkg}" -P imagebuilder/local_pkgs/
@@ -54,11 +61,15 @@ jobs:
 
           # 2. 获取官方最新版 sing-box (linux-mipsle-softfloat) 并 UPX 极限压缩
           SB_VER="${{ github.event.inputs.singbox_version }}"
+          GH_API="https://github.com"
+          GH_HOST="github.com"
           if [ -z "$SB_VER" ]; then
-            SB_VER=$(curl -sL "https://github.com" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
+            SB_VER=$(curl -sL "https://${GH_API}/repos/SagerNet/sing-box/releases/latest" | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/')
           fi
           echo "SINGBOX_VER=$SB_VER" >> $GITHUB_ENV
-          wget -q "https://github.com{SB_VER}/sing-box-${SB_VER}-linux-mipsle-softfloat.tar.gz" -O sing-box.tar.gz
+          SB_URL="https://${GH_HOST}/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-mipsle-softfloat.tar.gz"
+          echo "Downloading ${SB_URL}..."
+          wget -q "${SB_URL}" -O sing-box.tar.gz
           tar -xzf sing-box.tar.gz
           upx --lzma --best sing-box-*/sing-box -o imagebuilder/files/usr/bin/sing-box
           chmod +x imagebuilder/files/usr/bin/sing-box
